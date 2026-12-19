@@ -64,3 +64,16 @@ def test_pipeline_pathspec_and_empty_diff(repo):
     empty = run(r, r.resolve_range([head, head]), Config())
     assert empty.changes == [] and empty.findings == []
     assert all(n.status == Status.UNCHANGED for n in empty.delta.nodes.values())
+
+
+def test_import_neighbours_respect_selected_changes_and_ignored_files(repo):
+    base = repo.commit({"pkg/core.py": "", "pkg/ui.py": "", "pkg/ignored.py": "import pkg.core\n"})
+    head = repo.commit({
+        "pkg/core.py": "def preview():\n    import pkg.ui, pkg.ignored\n",
+        "pkg/ui.py": "import pkg.core\n",
+    })
+    cfg = Config(modules={"pkg/core.py": "Core", "pkg/*.py": "UI"}, ignore=["pkg/ignored.py"])
+    r = Repo(repo.root)
+    result = run(r, r.resolve_range([base, head]), cfg, ["pkg/core.py"])
+    assert file_id("pkg/ignored.py") not in result.after.nodes
+    assert not any(f.rule == "new-cycle" for f in result.findings)

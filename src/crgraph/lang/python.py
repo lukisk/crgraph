@@ -54,11 +54,12 @@ class PythonPlugin:
     def extract(self, root: TSNode, c: Collector) -> None:
         self._block(root, c, [], _dunder_all(root))
 
-    def _block(self, block: TSNode, c: Collector, scope: list[str], exported: set[str] | None) -> None:
-        for child in block.named_children:
-            node = child.child_by_field_name("definition") if child.type == "decorated_definition" else child
-            if node is None:
-                continue
+    def _imports(self, root: TSNode, c: Collector, scope: list[str]) -> None:
+        # Imports can occur inside any suite. Walk in source order without
+        # promoting local definitions to file or class members.
+        stack = [root]
+        while stack:
+            node = stack.pop()
             if node.type == "import_statement":
                 for name in node.children_by_field_name("name"):
                     target = name.child_by_field_name("name") if name.type == "aliased_import" else name
@@ -71,7 +72,15 @@ class PythonPlugin:
                     member = text(target)
                     c.imp(base + member if base.endswith(".") else f"{base}.{member}")
                     c.ref("type", member.split(".")[-1], scope)
-            elif node.type == "class_definition":
+            else:
+                stack.extend(reversed(node.named_children))
+
+    def _block(self, block: TSNode, c: Collector, scope: list[str], exported: set[str] | None) -> None:
+        for child in block.named_children:
+            node = child.child_by_field_name("definition") if child.type == "decorated_definition" else child
+            if node is None:
+                continue
+            if node.type == "class_definition":
                 name = text(node.child_by_field_name("name"))
                 supers = node.child_by_field_name("superclasses")
                 bases = [text(a).split(".")[-1] for a in (supers.named_children if supers else [])
@@ -87,6 +96,9 @@ class PythonPlugin:
                 arity = sum(1 for p in (params.named_children if params else []) if text(p) not in ("self", "cls"))
                 inner = c.symbol(node, name=name, kind="function", visibility=_visibility(name, scope, exported),
                                  scope=scope, body=node.child_by_field_name("body"), arity=arity)
+                self._imports(node, c, inner)
                 c.refs_in(node, inner)
             else:
-                c.refs_in(node, scope)
+                self._imports(node, c, scope)
+                if node.type not in ("import_statement", "import_from_statement"):
+                    c.refs_in(node, scope)

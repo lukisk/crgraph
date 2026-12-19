@@ -68,6 +68,12 @@ def test_python_relative_and_absolute_imports():
     }
 
 
+def test_python_src_layout_without_project_metadata():
+    idx, _ = index(["src/pkg/api.py", "src/pkg/utils.py", "pkg/utils.py"])
+    facts = FileFacts("src/pkg/cli.py", "python", imports=["pkg.api", "pkg.utils"])
+    assert [t.files for t in idx.resolve(facts)] == [{"src/pkg/api.py"}, {"pkg/utils.py"}]
+
+
 def test_main_code_never_resolves_into_test_sources():
     files = ["core/src/main/com/example/core/Repo.kt", "core/src/test/com/example/core/Repo.kt"]
     mm = ModuleMap()

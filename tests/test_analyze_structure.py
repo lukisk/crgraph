@@ -32,6 +32,40 @@ def test_new_file_cycle_from_imports(repo):
     assert titles == ["New file cycle: pkg/b.py → pkg/a.py → pkg/b.py"]
 
 
+def test_local_import_closes_cycle_across_configured_modules(repo):
+    base = repo.commit({
+        "pkg/core.py": "def data(): return 42\n",
+        "pkg/ui.py": "from pkg.core import data\ndef show(): return data()\n",
+    })
+    head = repo.commit({"pkg/core.py": """
+        def data(): return 42
+        def preview():
+            from pkg.ui import show
+            return show()
+    """})
+    cfg = Config(modules={"pkg/core.py": "Core", "pkg/ui.py": "UI"}, rules=[ForbidRule("Core", "UI")])
+    result = run_range(repo, base, head, cfg)
+    assert [f.detail for f in findings(result, "rule-violation")] == ["Core → UI"]
+    assert {f.title for f in findings(result, "new-cycle")} == {
+        "New module cycle: Core → UI → Core", "New file cycle: pkg/core.py → pkg/ui.py → pkg/core.py",
+    }
+    moved = repo.commit({"pkg/core.py": "from pkg.ui import show\ndef data(): return 42\ndef preview(): return show()\n"})
+    result = run_range(repo, head, moved, cfg)
+    assert not findings(result, "rule-violation")
+    assert not findings(result, "new-cycle")
+
+
+def test_new_reciprocal_import_within_existing_cycle(repo):
+    base = repo.commit({
+        "pkg/a.py": "def run():\n    import pkg.b\n",
+        "pkg/b.py": "import pkg.a, pkg.c\n",
+        "pkg/c.py": "import pkg.a\n",
+    })
+    head = repo.commit({"pkg/a.py": "def run():\n    import pkg.b\n    from pkg.c import helper\n"})
+    result = run_range(repo, base, head)
+    assert [f.title for f in findings(result, "new-cycle")] == ["New file cycle: pkg/a.py → pkg/c.py → pkg/a.py"]
+
+
 def test_forbid_and_layer_rules(repo):
     base = repo.commit({
         **gradle_project({":platform:detail": [], ":shared:multiplatform": [], ":core": []}),
