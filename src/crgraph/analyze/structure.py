@@ -42,11 +42,18 @@ def check_new_cycles(ctx: AnalysisContext) -> list[Finding]:
               ("imports", "file", _file_pairs(ctx, "before"), _file_pairs(ctx, "after")))
     for kind, label, before_pairs, after_pairs in levels:
         comp_of = {n: i for i, comp in enumerate(strongly_connected(before_pairs)) for n in comp}
+        # A new direct import cycle can shorten an existing indirect cycle.
+        # Require explicit imports in both directions for this case, not
+        # just heuristic symbol references lifted to their enclosing files.
+        imports = _pairs(ctx, "imports", "after") if kind == "imports" else set()
+        added = sorted(after_pairs - before_pairs)
         for comp in strongly_connected(after_pairs):
-            closing = [(a, b) for a, b in sorted(after_pairs - before_pairs) if a in comp and b in comp
-                       and (a not in comp_of or comp_of.get(a) != comp_of.get(b))]
+            new_edges = [(a, b) for a, b in added if a in comp and b in comp]
+            closing = [(a, b) for a, b in new_edges if a not in comp_of or comp_of[a] != comp_of.get(b)]
             if not closing:
-                continue  # every edge in this group existed before, or only joined nodes already cyclic
+                closing = [(a, b) for a, b in new_edges if (a, b) in imports and (b, a) in imports]
+            if not closing:
+                continue
             a, b = closing[0]
             cycle = [a, *_shortest_path(b, a, {(x, y) for x, y in after_pairs if x in comp and y in comp})]
             names = [_name(ctx, n) for n in cycle]

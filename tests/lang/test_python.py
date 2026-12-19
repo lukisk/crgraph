@@ -49,6 +49,28 @@ def test_imports_include_relative_and_member_forms():
     assert facts.imports == ["os", "sys", ".a", ".a.b", ".a.c", "..pkg.mod"]
 
 
+def test_nested_imports_keep_source_order_and_enclosing_scope():
+    facts = parse("pkg/m.py", '''
+        import os
+        class Client:
+            async def load(self):
+                if ready():
+                    import os, pkg.ui as ui
+                def inner():
+                    try:
+                        from . import reader as r
+                    except ImportError:
+                        from ..fallback import reader
+                    return r()
+                return inner()
+        import sys
+    ''')
+    assert facts.imports == ["os", "pkg.ui", ".", ".reader", "..fallback", "..fallback.reader", "sys"]
+    assert [s.qualname for s in facts.symbols] == ["Client", "Client.load"]
+    assert Ref("type", "reader", "Client.load") in facts.refs
+    assert Ref("call", "ready", "Client.load") in facts.refs
+
+
 def test_refs():
     facts = parse("pkg/m.py", SRC)
     assert Ref("call", "load", "top") in facts.refs

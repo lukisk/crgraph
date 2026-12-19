@@ -40,13 +40,15 @@ class RunResult:
 
 
 def _import_neighbours(facts: dict[str, FileFacts], index: RepoIndex, modules: ModuleMap) -> set[str]:
-    """Same-module files imported by changed files (needed to see file-level cycles)."""
+    """Direct neighbours needed to see the reverse edges of a cycle."""
     out: set[str] = set()
     for path, f in facts.items():
         module = modules.module_of(path)
         for target in index.resolve(f):
             if len(target.files) <= MAX_NEIGHBOURS_PER_IMPORT:
-                out |= {t for t in target.files if modules.module_of(t) == module}
+                # Python module dependencies also come from imports. A module
+                # boundary must not hide an unchanged neighbour's reverse edge.
+                out |= {t for t in target.files if f.lang == "python" or modules.module_of(t) == module}
     return out
 
 
@@ -95,13 +97,16 @@ def run(repo: Repo, rng: RangeSpec, config: Config, pathspecs: list[str] | None 
     facts_after = parse_files(repo, rng.head, head_paths, progress)
     progress.stage("finding impacted files")
     names = changed_symbol_names(facts_before, facts_after, renames)
-    extra_paths, warning = find_impacted_files(repo, rng.head, names, set(facts_before) | set(facts_after), config)
+    # With a pathspec, unselected neighbours belong to the base on both sides.
+    extra_ref = rng.base if selected is not None else rng.head
+    extra_paths, warning = find_impacted_files(repo, extra_ref, names, set(facts_before) | set(facts_after), config)
     if warning:
         warnings.append(warning)
     parsed = set(facts_before) | set(facts_after)
-    extra_paths = sorted(set(extra_paths) | (_import_neighbours(facts_after, index_after, mods_after) - parsed))
+    neighbours = _import_neighbours(facts_after, index_after, mods_after) - parsed
+    extra_paths = sorted(set(extra_paths) | {p for p in neighbours if not match_any(config.ignore, p)})
     progress.stage("parsing impacted files", len(extra_paths))
-    facts_extra = parse_files(repo, rng.head, extra_paths, progress)
+    facts_extra = parse_files(repo, extra_ref, extra_paths, progress)
     for facts in (facts_before, facts_after, facts_extra):
         warnings += [f"{path}: {f.error}" for path, f in sorted(facts.items()) if f.error]
 

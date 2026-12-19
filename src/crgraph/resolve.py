@@ -36,6 +36,8 @@ class RepoIndex:
         self._by_dir: dict[str, set[str]] | None = None
         self._py_roots = sorted({""} | {r for m in modules.modules.values() if m.system == "python"
                                         for r in (m.root, f"{m.root}/src".lstrip("/"))})
+        if self._py_roots == [""]:
+            self._py_roots.append("src")  # src layout without pyproject.toml
 
     def kotlin_package(self, package: str) -> set[str]:
         if self._kotlin is None:
